@@ -12,6 +12,10 @@ from pcoc_iris import (
     draw_circles,
     draw_cases,
     draw_direction_indicator,
+    draw_circle_markers,
+    pcoc_levels,
+    straight_line_offsets,
+    draw_single_points,
     circle_labels,
 )
 
@@ -30,6 +34,157 @@ st.caption(
     "Compare standard Concentric Coordinates (CoC) with "
     "Paired Concentric Coordinates (PCoC) across multiple datasets."
 )
+
+# ============================================================
+# SLIDERS YOU CAN ALSO TYPE INTO
+# ============================================================
+# Each control is a slider plus a number box that share one value:
+# drag the slider or click the box and type a number.
+
+
+def decimals_for(step):
+    return max(2, int(np.ceil(-np.log10(step))) + 1)
+
+
+def set_linked(key, value):
+    """Set a linked slider/number box from code (for example Reset)."""
+    st.session_state[key] = value
+    st.session_state[f"{key}__slider"] = value
+    st.session_state[f"{key}__input"] = value
+
+
+def linked_slider(
+    label,
+    min_value,
+    max_value,
+    default,
+    step,
+    key,
+    fmt=None,
+    disabled=False,
+):
+    slider_key = f"{key}__slider"
+    input_key = f"{key}__input"
+
+    if key not in st.session_state:
+        st.session_state[key] = float(default)
+
+    if slider_key not in st.session_state:
+        st.session_state[slider_key] = st.session_state[key]
+
+    if input_key not in st.session_state:
+        st.session_state[input_key] = st.session_state[key]
+
+    def from_slider():
+        value = st.session_state[slider_key]
+        st.session_state[key] = value
+        st.session_state[input_key] = value
+
+    def from_input():
+        value = st.session_state[input_key]
+
+        if value is None:
+            return
+
+        st.session_state[key] = value
+        st.session_state[slider_key] = value
+
+    st.slider(
+        label,
+        min_value=float(min_value),
+        max_value=float(max_value),
+        step=float(step),
+        key=slider_key,
+        on_change=from_slider,
+        disabled=disabled,
+    )
+
+    st.number_input(
+        f"{label} (type a value)",
+        min_value=float(min_value),
+        max_value=float(max_value),
+        step=float(step),
+        format=fmt,
+        key=input_key,
+        on_change=from_input,
+        label_visibility="collapsed",
+        disabled=disabled,
+    )
+
+    return st.session_state[key]
+
+
+def linked_range_slider(
+    label,
+    min_value,
+    max_value,
+    step,
+    key,
+):
+    slider_key = f"{key}__slider"
+    min_key = f"{key}__min"
+    max_key = f"{key}__max"
+    fmt = f"%.{decimals_for(step)}f"
+
+    if slider_key not in st.session_state:
+        st.session_state[slider_key] = (
+            float(min_value),
+            float(max_value),
+        )
+        st.session_state[min_key] = float(min_value)
+        st.session_state[max_key] = float(max_value)
+
+    def from_slider():
+        low, high = st.session_state[slider_key]
+        st.session_state[min_key] = low
+        st.session_state[max_key] = high
+
+    def from_inputs():
+        low = st.session_state[min_key]
+        high = st.session_state[max_key]
+
+        if low is None or high is None:
+            return
+
+        low, high = min(low, high), max(low, high)
+
+        st.session_state[slider_key] = (low, high)
+        st.session_state[min_key] = low
+        st.session_state[max_key] = high
+
+    st.slider(
+        label,
+        min_value=float(min_value),
+        max_value=float(max_value),
+        step=float(step),
+        key=slider_key,
+        on_change=from_slider,
+    )
+
+    low_column, high_column = st.columns(2)
+
+    low_column.number_input(
+        "Min",
+        min_value=float(min_value),
+        max_value=float(max_value),
+        step=float(step),
+        format=fmt,
+        key=min_key,
+        on_change=from_inputs,
+    )
+
+    high_column.number_input(
+        "Max",
+        min_value=float(min_value),
+        max_value=float(max_value),
+        step=float(step),
+        format=fmt,
+        key=max_key,
+        on_change=from_inputs,
+    )
+
+    return st.session_state[slider_key]
+
 
 # ============================================================
 # DATASET LOADERS
@@ -287,12 +442,12 @@ with st.sidebar.expander(
                 0.1,
             )
 
-        selected_min, selected_max = st.slider(
+        selected_min, selected_max = linked_range_slider(
             pretty_names[col],
-            min_value=col_min,
-            max_value=col_max,
-            value=(col_min, col_max),
-            step=float(step),
+            col_min,
+            col_max,
+            step,
+            key=f"range_{dataset_name}_{col}",
         )
 
         mask &= df[col].between(
@@ -337,6 +492,8 @@ display_mode = st.sidebar.radio(
         "Side-by-side",
         "CoC only",
         "PCoC only",
+        "Single point (3rd level)",
+        "All three levels",
     ],
 )
 
@@ -345,30 +502,126 @@ collocate = st.sidebar.checkbox(
     value=True,
 )
 
-rotation_degrees = st.sidebar.slider(
-    "Rotate coordinates",
-    min_value=0,
-    max_value=355,
-    value=0,
-    step=5,
-)
+with st.sidebar:
+    rotation_degrees = linked_slider(
+        "Rotate coordinates",
+        0,
+        360,
+        0,
+        5,
+        key="rotation_degrees",
+        fmt="%.2f",
+    )
 
 start_angle = np.deg2rad(
     rotation_degrees
 )
+
+# ------------------------------------------------------------
+# Rotate each circle individually
+# ------------------------------------------------------------
+# Each attribute's circle gets its own extra start angle on top of the
+# global rotation. Attributes that share a circle in collocated PCoC
+# (X2 and X3, ...) keep their own start angle on that shared circle.
+
+circle_rotation_keys = [
+    f"circle_rotation_{dataset_name}_{col}"
+    for col in feature_cols
+]
+
+
+def reset_circle_rotations(keys):
+    for key in keys:
+        set_linked(key, 0.0)
+
+
+with st.sidebar.expander(
+    "Rotate each circle individually",
+    expanded=False,
+):
+    st.caption(
+        "Extra rotation for each attribute's circle, added to "
+        "'Rotate coordinates'. Green dots mark where each scale starts."
+    )
+
+    auto_align = st.checkbox(
+        "Automatically make one case a straight line",
+        value=False,
+        key="auto_align",
+        help=(
+            "Sets every circle's rotation so that all values of the chosen "
+            "case sit on one ray from the center. Turn it off to go back "
+            "to your own rotations."
+        ),
+    )
+
+    align_case = "Highlighted record"
+
+    if auto_align:
+        align_case = st.selectbox(
+            "Case to make straight",
+            ["Highlighted record"]
+            + filtered_df["id"].astype(int).tolist(),
+            key="align_case",
+        )
+
+    automatic_angles_box = st.empty()
+
+    circle_offsets_deg = []
+
+    for index, col in enumerate(feature_cols):
+        circle_offsets_deg.append(
+            linked_slider(
+                f"X{index + 1}: {pretty_names[col]}",
+                0,
+                360,
+                0,
+                5,
+                key=circle_rotation_keys[index],
+                fmt="%.2f",
+                disabled=auto_align,
+            )
+        )
+
+    st.button(
+        "Reset circle rotations",
+        on_click=reset_circle_rotations,
+        args=(circle_rotation_keys,),
+        disabled=auto_align,
+    )
+
+circle_offsets = np.deg2rad(
+    np.array(circle_offsets_deg, dtype=float)
+)
+
+# One start angle per attribute (global rotation + that circle's own rotation).
+attribute_starts = start_angle + circle_offsets
+
+circles_rotated_individually = any(
+    offset != 0
+    for offset in circle_offsets_deg
+)
+
+marker_labels = [
+    f"X{index + 1}"
+    for index in range(len(feature_cols))
+]
 
 reverse_direction = st.sidebar.checkbox(
     "Reverse angular direction",
     value=False,
 )
 
-span = st.sidebar.slider(
-    "Angular Span",
-    min_value=4.0,
-    max_value=float(TAU),
-    value=5.5,
-    step=0.1,
-)
+with st.sidebar:
+    span = linked_slider(
+        "Angular Span",
+        4.0,
+        float(TAU),
+        5.5,
+        0.1,
+        key="angular_span",
+        fmt="%.3f",
+    )
 
 if reverse_direction:
     span = -span
@@ -452,6 +705,54 @@ selected_record = filtered_df.iloc[
 ]
 
 # ============================================================
+# AUTOMATIC STRAIGHT LINE
+# ============================================================
+
+aligned_record_id = None
+
+if auto_align:
+    if isinstance(align_case, str):
+        align_position = highlight_local
+    else:
+        align_position = int(
+            np.flatnonzero(
+                filtered_df["id"].to_numpy()
+                == align_case
+            )[0]
+        )
+
+    # Rotate every circle so the chosen case's values all sit on one ray.
+    circle_offsets = straight_line_offsets(
+        X_plot[align_position],
+        span,
+    )
+
+    circle_offsets_deg = np.rad2deg(
+        circle_offsets
+    ).tolist()
+
+    attribute_starts = start_angle + circle_offsets
+
+    circles_rotated_individually = True
+
+    aligned_record_id = int(
+        filtered_df["id"].iloc[align_position]
+    )
+
+    automatic_angles_box.dataframe(
+        pd.DataFrame(
+            {
+                "Circle": marker_labels,
+                "Rotation (degrees)": np.round(
+                    circle_offsets_deg,
+                    2,
+                ),
+            }
+        ),
+        hide_index=True,
+    )
+
+# ============================================================
 # PAGE LAYOUT
 # ============================================================
 
@@ -510,7 +811,7 @@ def make_coc_axis(ax):
         X_plot,
         radii,
         span,
-        start=start_angle,
+        start=attribute_starts,
     )
 
     labels = [
@@ -527,12 +828,21 @@ def make_coc_axis(ax):
         ),
     )
 
-    draw_direction_indicator(
-        ax,
-        radii,
-        start_angle,
-        span,
-    )
+    if circles_rotated_individually:
+        draw_circle_markers(
+            ax,
+            radii,
+            attribute_starts,
+            span,
+            labels=marker_labels,
+        )
+    else:
+        draw_direction_indicator(
+            ax,
+            radii,
+            start_angle,
+            span,
+        )
 
     draw_cases(
         ax,
@@ -567,7 +877,7 @@ def make_pcoc_axis(ax):
         X_plot,
         radii,
         span,
-        start=start_angle,
+        start=attribute_starts,
     )
 
     labels = [
@@ -584,12 +894,21 @@ def make_pcoc_axis(ax):
         ),
     )
 
-    draw_direction_indicator(
-        ax,
-        radii,
-        start_angle,
-        span,
-    )
+    if circles_rotated_individually:
+        draw_circle_markers(
+            ax,
+            radii,
+            attribute_starts,
+            span,
+            labels=marker_labels,
+        )
+    else:
+        draw_direction_indicator(
+            ax,
+            radii,
+            start_angle,
+            span,
+        )
 
     draw_cases(
         ax,
@@ -609,6 +928,51 @@ def make_pcoc_axis(ax):
         f"{number_of_points} points • "
         f"{max(number_of_points - 1, 0)} segments • "
         f"{len(set(radii))} circles per case"
+    )
+
+# ============================================================
+# THIRD LEVEL: ONE POINT PER CASE
+# ============================================================
+
+def make_single_axis(ax):
+    """Pair the PCoC points again (Algorithm 1 on their x, y positions)
+    until one point per case is left."""
+    number_of_features = X_plot.shape[1]
+
+    radii = attribute_radii(
+        number_of_features,
+        collocate=collocate,
+    )
+
+    pcoc_pts, _ = pcoc_points(
+        X_plot,
+        radii,
+        span,
+        start=attribute_starts,
+    )
+
+    levels = pcoc_levels(pcoc_pts)
+
+    final_points = levels[-1][:, 0]
+
+    pairings = len(levels) - 1
+
+    draw_single_points(
+        ax,
+        final_points,
+        y_filtered,
+        class_names,
+        sorted(set(radii)),
+        previous=levels[-2] if pairings >= 1 else None,
+        highlight=highlight_arg,
+        class_colors=custom_colors,
+        highlight_color=highlight_color,
+    )
+
+    ax.set_title(
+        "Third level: one point per case\n"
+        f"{number_of_features} values → 1 point "
+        f"({pairings} extra pairing step{'s' if pairings != 1 else ''})"
     )
 
 # ============================================================
@@ -670,6 +1034,61 @@ with left_column:
                 frameon=False,
             )
 
+    elif display_mode == "Single point (3rd level)":
+        fig, ax = plt.subplots(
+            figsize=(10, 10)
+        )
+
+        make_single_axis(ax)
+
+        handles, labels = (
+            ax.get_legend_handles_labels()
+        )
+
+        if handles:
+            fig.legend(
+                handles,
+                labels,
+                loc="lower center",
+                ncol=min(
+                    len(class_names),
+                    4,
+                ),
+                frameon=False,
+            )
+
+    elif display_mode == "All three levels":
+        fig, axes = plt.subplots(
+            1,
+            3,
+            figsize=(24, 8.5),
+        )
+
+        make_coc_axis(axes[0])
+        make_pcoc_axis(axes[1])
+        make_single_axis(axes[2])
+
+        handles, labels = (
+            axes[2]
+            .get_legend_handles_labels()
+        )
+
+        if handles:
+            fig.legend(
+                handles,
+                labels,
+                loc="lower center",
+                ncol=min(
+                    len(class_names),
+                    4,
+                ),
+                frameon=False,
+            )
+
+        fig.tight_layout(
+            rect=(0, 0.06, 1, 1)
+        )
+
     else:
         fig, ax = plt.subplots(
             figsize=(10, 10)
@@ -699,6 +1118,45 @@ with left_column:
     )
 
     plt.close(fig)
+
+    if display_mode in (
+        "Single point (3rd level)",
+        "All three levels",
+    ):
+        st.info(
+            "Third level: the two PCoC points of each case are paired again "
+            "with Algorithm 1, using their x, y positions as vectors (each "
+            "point's distance from the center is its radius). This is not "
+            "lossless: a case with several values ends up as one point with "
+            "only 2 coordinates, so different cases can land on the same "
+            "point. The faint dotted circles are for orientation only. "
+            "For the highlighted case, the white dots and gold line are its "
+            "points from the level before."
+        )
+
+    if aligned_record_id is not None:
+        st.success(
+            f"Record {aligned_record_id} is a straight line: all of its "
+            "values sit on one ray from the center in CoC, and the same "
+            "rotations keep it on one line in PCoC (its A and B points lie "
+            "on one line through the center, the special case where F is "
+            "placed 90° from that line). Other records show how they differ "
+            "from it."
+        )
+
+        if dimension_count % 2:
+            st.warning(
+                "This dataset has an odd number of attributes. The last, "
+                "unpaired attribute is drawn as an ordinary point in PCoC, "
+                "so the PCoC line is not straight there."
+            )
+
+    if circles_rotated_individually:
+        st.caption(
+            "Circles are rotated individually. Green dot = value 0 (start) of "
+            "that attribute's scale, red X = its end, arrow = direction in which "
+            "values increase."
+        )
 
 # ============================================================
 # COMPLEXITY COMPARISON
@@ -740,7 +1198,9 @@ st.write(
     f"CoC uses **{coc_points_count} points and "
     f"{coc_segments_count} segments per record**. "
     f"PCoC uses **{pcoc_points_count} points and "
-    f"{pcoc_segments_count} segments per record**."
+    f"{pcoc_segments_count} segments per record**. "
+    "Pairing the PCoC points again (third level) leaves **1 point and "
+    "0 segments per record**, but that step is not lossless."
 )
 
 st.info(
