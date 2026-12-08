@@ -19,8 +19,26 @@ def value_to_point(x, radius, span=TAU, start=0.0):
     return radius * np.stack([np.cos(th), np.sin(th)], axis=-1)
 
 def point_to_value(P, radius, span=TAU, start=0.0):
-    th = (np.arctan2(P[..., 1], P[..., 0]) - start) % TAU
-    return th / span
+    """Inverse of value_to_point. Works for negative (reversed) spans and
+    for any start angle."""
+    sgn = 1.0 if span >= 0 else -1.0
+    # angle travelled from START in the direction in which values increase
+    th = (sgn * (np.arctan2(P[..., 1], P[..., 0]) - start)) % TAU
+    # when |span| < 2*pi there is an unused gap; an angle that falls in the far
+    # half of the gap is just below the START end of the scale (float noise at x = 0)
+    th = np.where(th > (abs(span) + TAU) / 2, th - TAU, th)
+    return th / abs(span)
+
+def straight_line_offsets(x, span):
+    """Per-circle rotations (radians) that make one case a straight line.
+
+    x: the case's normalised values (one per attribute). Value x_j sits at angle
+    start + offset_j + x_j * span on its circle, so choosing offset_j = -x_j * span
+    puts every value of the case at the same angle `start`: the case becomes one
+    straight radial line from the innermost to the outermost circle.
+    The result is the same for CoC and for PCoC (collocated or not), because the
+    angle does not depend on the circle's radius."""
+    return np.mod(-np.asarray(x, float) * span, TAU)
 
 def attribute_radii(n, collocate):
     j = np.arange(n)
@@ -29,18 +47,24 @@ def attribute_radii(n, collocate):
 
 def pair_forward(A, B, r1, r2):
     A, B = np.atleast_2d(A), np.atleast_2d(B)
+    # r1, r2: a number (A and B on circles) or one value per row (A, B used as vectors)
+    r1 = np.broadcast_to(np.asarray(r1, float), (len(A),))[:, None]
+    r2 = np.broadcast_to(np.asarray(r2, float), (len(A),))[:, None]
     t = B - A
     n = np.stack([-t[:, 1], t[:, 0]], axis=1)
     lengths = np.linalg.norm(n, axis=1, keepdims=True)
     lengths = np.where(lengths == 0, 1.0, lengths)
     n /= lengths
     s = np.sum(A * n, axis=1)
-    n = np.where(s[:, None] < 0, -n, n)
+    # Orient n from C towards the line. If AB passes through C (|s| ~ 0, e.g. equal
+    # values in a pair) the perpendicular direction is not unique; keep n as built
+    # from AB instead of letting float noise choose, so the result rotates with the data.
+    n = np.where(s[:, None] < -1e-9, -n, n)
     d = np.abs(s)
     u = n
     G = r2 * u
     E = r1 * u
-    F = E + (G - E) * (d / r2)[:, None]
+    F = E + (G - E) * (d[:, None] / np.where(r2 == 0, 1.0, r2))
     tau = np.stack([-u[:, 1], u[:, 0]], axis=1)
     sA = np.sign(np.sum(A * tau, axis=1))
     sB = np.sign(np.sum(B * tau, axis=1))
@@ -63,36 +87,74 @@ def pair_inverse(F, r1, r2, signs=(-1, +1)):
     B = D + (np.asarray(sB)[..., None] * hB[:, None]) * tau
     return A, B
 
+def per_attribute(start, n):
+    """`start` may be one angle (all circles) or one angle per attribute."""
+    return np.broadcast_to(np.asarray(start, float), (n,))
+
 def coc_points(Xn, radii, span, start=0.0):
+    """start: scalar, or one start angle per attribute (each circle rotated on its own)."""
+    st = per_attribute(start, Xn.shape[1])
     return np.stack(
-        [value_to_point(Xn[:, j], radii[j], span, start) for j in range(Xn.shape[1])],
+        [value_to_point(Xn[:, j], radii[j], span, st[j]) for j in range(Xn.shape[1])],
         axis=1,
     )
 
 def pcoc_points(Xn, radii, span, start=0.0):
     n = Xn.shape[1]
+    st = per_attribute(start, n)
     pts, flags = [], []
     for j in range(0, n - 1, 2):
-        A = value_to_point(Xn[:, j], radii[j], span, start)
-        B = value_to_point(Xn[:, j + 1], radii[j + 1], span, start)
+        A = value_to_point(Xn[:, j], radii[j], span, st[j])
+        B = value_to_point(Xn[:, j + 1], radii[j + 1], span, st[j + 1])
         F, sg = pair_forward(A, B, radii[j], radii[j + 1])
         pts.append(F)
         flags.append(sg)
     if n % 2:
-        pts.append(value_to_point(Xn[:, -1], radii[-1], span, start))
+        pts.append(value_to_point(Xn[:, -1], radii[-1], span, st[-1]))
     return np.stack(pts, axis=1), flags
+
+def pcoc_reduce(pts):
+    """Run Algorithm 1 again on 2-D points (N, m, 2) -> (N, ceil(m/2), 2).
+
+    The points are no longer on circles, so each one is taken as a vector and
+    its own distance from the centre C is the radius used for it: for a pair
+    (P, Q), r1 = |CP| and r2 = |CQ|. An odd leftover point is carried over.
+
+    NOT lossless: a pair of points has 4 coordinates, the result only 2."""
+    N, m, _ = pts.shape
+    out = []
+    for j in range(0, m - 1, 2):
+        P, Q = pts[:, j], pts[:, j + 1]
+        F, _ = pair_forward(P, Q, np.linalg.norm(P, axis=1), np.linalg.norm(Q, axis=1))
+        out.append(F)
+    if m % 2:
+        out.append(pts[:, -1])
+    return np.stack(out, axis=1)
+
+def pcoc_levels(pts):
+    """Keep pairing until one point per case is left.
+    Returns [pts, pairing 1, pairing 2, ...]; the last entry has shape (N, 1, 2)."""
+    levels = [pts]
+    while levels[-1].shape[1] > 1:
+        levels.append(pcoc_reduce(levels[-1]))
+    return levels
 
 def pcoc_roundtrip(Xn, radii, span, start=0.0):
     pts, flags = pcoc_points(Xn, radii, span, start)
+    st = per_attribute(start, Xn.shape[1])
     err, ok = 0.0, np.ones(len(Xn), bool)
     for k, j in enumerate(range(0, Xn.shape[1] - 1, 2)):
         r1, r2 = radii[j], radii[j + 1]
         for signs, track in ((flags[k], True), ((-1, +1), False)):
             A, B = pair_inverse(pts[:, k], r1, r2, signs)
-            xa = point_to_value(A, r1, span, start)
-            xb = point_to_value(B, r2, span, start)
+            xa = point_to_value(A, r1, span, st[j])
+            xb = point_to_value(B, r2, span, st[j + 1])
             e = np.maximum(np.abs(xa - Xn[:, j]), np.abs(xb - Xn[:, j + 1]))
-            e = np.minimum(e, 1 - e)
+            if abs(abs(span) - TAU) < 1e-9:
+                # full circle: values 0 and 1 are the same point, so compare circularly
+                ea = np.abs(xa - Xn[:, j]);  ea = np.minimum(ea, 1 - ea)
+                eb = np.abs(xb - Xn[:, j + 1]);  eb = np.minimum(eb, 1 - eb)
+                e = np.maximum(ea, eb)
             if track:
                 err = max(err, e.max())
             else:
@@ -190,6 +252,32 @@ def draw_direction_indicator(ax, radii, start_angle, span):
         zorder=19,
     )
 
+def draw_circle_markers(ax, radii, starts, span, labels=None):
+    """Small START (green dot) and END (red x) marker on every attribute's circle,
+    plus a short arrow in the direction values increase. Use this instead of
+    draw_direction_indicator when circles have different start angles.
+    radii, starts: one entry per attribute. labels: optional short text per attribute."""
+    starts = per_attribute(starts, len(radii))
+    direction = 1 if span >= 0 else -1
+    for j, (r, a0) in enumerate(zip(radii, starts)):
+        x0, y0 = r * np.cos(a0), r * np.sin(a0)
+        a1 = a0 + span
+        ax.scatter(x0, y0, s=46, marker="o", facecolor="#00CC66",
+                   edgecolor="black", linewidth=1.0, zorder=20)
+        ax.scatter(r * np.cos(a1), r * np.sin(a1), s=46, marker="X",
+                   color="#FF3B30", edgecolor="black", linewidth=0.8, zorder=20)
+        arc_end = a0 + direction * 0.30
+        ax.annotate(
+            "", xy=(r * np.cos(arc_end), r * np.sin(arc_end)), xytext=(x0, y0),
+            arrowprops=dict(arrowstyle="-|>", color="black", lw=1.4,
+                            mutation_scale=9, shrinkA=3, shrinkB=0),
+            zorder=19,
+        )
+        if labels is not None:
+            ax.annotate(labels[j], xy=(x0, y0), xytext=(-9, 5),
+                        textcoords="offset points", fontsize=7, fontweight="bold",
+                        color="#008844", zorder=21)
+
 def draw_cases(
     ax,
     pts,
@@ -285,6 +373,34 @@ def draw_cases(
             ms=6,
             zorder=7,
         )
+
+def draw_single_points(ax, final, y_codes, classes, ref_radii, previous=None,
+                       highlight=None, class_colors=None, highlight_color="#FFD700"):
+    """One dot per case. final: (N, 2). previous: (N, m, 2) points of the level
+    before (only used to show the highlighted case's construction).
+    ref_radii: circles drawn faintly for orientation only (the points are not on them)."""
+    if class_colors is None:
+        class_colors = CLASS_COLORS
+    for r in ref_radii:
+        ax.add_patch(Circle((0, 0), r, fill=False, ec="0.80", lw=0.8, ls=":", zorder=0))
+    ax.plot(0, 0, "k+", ms=6)
+    for c_i in np.unique(y_codes):
+        P = final[y_codes == c_i]
+        ax.scatter(P[:, 0], P[:, 1], s=22, color=class_colors[c_i % len(class_colors)],
+                   alpha=0.8, zorder=3, label=classes[c_i])
+    if highlight is not None:
+        if previous is not None:
+            Q = previous[highlight]
+            ax.plot(Q[:, 0], Q[:, 1], "-", color=highlight_color, lw=3, alpha=0.9, zorder=5)
+            ax.scatter(Q[:, 0], Q[:, 1], s=60, facecolor="white", edgecolor="black",
+                       linewidth=1.2, zorder=6)
+        ax.scatter(final[highlight, 0], final[highlight, 1], s=130, marker="o",
+                   facecolor=highlight_color, edgecolor="red", linewidth=2.0, zorder=7)
+    m = max(max(ref_radii) * 1.12, np.abs(final).max() * 1.12)
+    ax.set_xlim(-m, m)
+    ax.set_ylim(-m, m)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
 def circle_labels(names, collocate):
     n = len(names)
