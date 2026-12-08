@@ -517,6 +517,31 @@ start_angle = np.deg2rad(
     rotation_degrees
 )
 
+reverse_direction = st.sidebar.checkbox(
+    "Reverse angular direction",
+    value=False,
+)
+
+with st.sidebar:
+    span = linked_slider(
+        "Angular Span",
+        4.0,
+        float(TAU),
+        5.5,
+        0.1,
+        key="angular_span",
+        fmt="%.3f",
+    )
+
+if reverse_direction:
+    span = -span
+
+# IMPORTANT:
+# There is intentionally NO coordinate-order reversal.
+# The features stay in their original source order.
+X_plot = X_filtered
+plot_feature_cols = feature_cols
+
 # ------------------------------------------------------------
 # Rotate each circle individually
 # ------------------------------------------------------------
@@ -535,6 +560,15 @@ def reset_circle_rotations(keys):
         set_linked(key, 0.0)
 
 
+def sync_highlight_from_align():
+    # Choosing the case to straighten also selects it as the highlighted record.
+    st.session_state["highlight_row_id"] = st.session_state["align_case_id"]
+
+
+filtered_ids = filtered_df["id"].astype(int).tolist()
+
+aligned_record_id = None
+
 with st.sidebar.expander(
     "Rotate each circle individually",
     expanded=False,
@@ -549,23 +583,51 @@ with st.sidebar.expander(
         value=False,
         key="auto_align",
         help=(
-            "Sets every circle's rotation so that all values of the chosen "
-            "case sit on one ray from the center. Turn it off to go back "
-            "to your own rotations."
+            "Moves every circle's slider so that all values of the chosen "
+            "case sit on one ray from the center. The chosen case is also "
+            "the highlighted record. Turn it off to keep those values and "
+            "adjust them by hand."
         ),
     )
 
-    align_case = "Highlighted record"
-
     if auto_align:
-        align_case = st.selectbox(
-            "Case to make straight",
-            ["Highlighted record"]
-            + filtered_df["id"].astype(int).tolist(),
-            key="align_case",
+        # The straight-line case and the highlighted record are one and the
+        # same: start from the current highlighted record.
+        current_id = st.session_state.get(
+            "highlight_row_id",
+            filtered_ids[0],
         )
 
-    automatic_angles_box = st.empty()
+        if current_id not in filtered_ids:
+            current_id = filtered_ids[0]
+
+        st.session_state["align_case_id"] = current_id
+
+        aligned_record_id = st.selectbox(
+            "Case to make straight (also highlighted)",
+            filtered_ids,
+            key="align_case_id",
+            on_change=sync_highlight_from_align,
+        )
+
+        # Move the sliders to the rotations that make this case straight.
+        target_degrees = np.rad2deg(
+            straight_line_offsets(
+                X_plot[filtered_ids.index(aligned_record_id)],
+                span,
+            )
+        )
+
+        for key, value in zip(
+            circle_rotation_keys,
+            target_degrees,
+        ):
+            set_linked(key, float(value))
+
+        st.caption(
+            "The sliders below follow this case. Turn the option off to "
+            "keep their values and edit them."
+        )
 
     circle_offsets_deg = []
 
@@ -606,31 +668,6 @@ marker_labels = [
     f"X{index + 1}"
     for index in range(len(feature_cols))
 ]
-
-reverse_direction = st.sidebar.checkbox(
-    "Reverse angular direction",
-    value=False,
-)
-
-with st.sidebar:
-    span = linked_slider(
-        "Angular Span",
-        4.0,
-        float(TAU),
-        5.5,
-        0.1,
-        key="angular_span",
-        fmt="%.3f",
-    )
-
-if reverse_direction:
-    span = -span
-
-# IMPORTANT:
-# There is intentionally NO coordinate-order reversal.
-# The features stay in their original source order.
-X_plot = X_filtered
-plot_feature_cols = feature_cols
 
 # ============================================================
 # CLASS COLORS
@@ -683,6 +720,7 @@ enable_highlight = st.sidebar.checkbox(
 selected_id = st.sidebar.selectbox(
     "Highlight Row ID",
     filtered_df["id"].astype(int).tolist(),
+    key="highlight_row_id",
 )
 
 highlight_matches = np.flatnonzero(
@@ -703,54 +741,6 @@ highlight_arg = (
 selected_record = filtered_df.iloc[
     highlight_local
 ]
-
-# ============================================================
-# AUTOMATIC STRAIGHT LINE
-# ============================================================
-
-aligned_record_id = None
-
-if auto_align:
-    if isinstance(align_case, str):
-        align_position = highlight_local
-    else:
-        align_position = int(
-            np.flatnonzero(
-                filtered_df["id"].to_numpy()
-                == align_case
-            )[0]
-        )
-
-    # Rotate every circle so the chosen case's values all sit on one ray.
-    circle_offsets = straight_line_offsets(
-        X_plot[align_position],
-        span,
-    )
-
-    circle_offsets_deg = np.rad2deg(
-        circle_offsets
-    ).tolist()
-
-    attribute_starts = start_angle + circle_offsets
-
-    circles_rotated_individually = True
-
-    aligned_record_id = int(
-        filtered_df["id"].iloc[align_position]
-    )
-
-    automatic_angles_box.dataframe(
-        pd.DataFrame(
-            {
-                "Circle": marker_labels,
-                "Rotation (degrees)": np.round(
-                    circle_offsets_deg,
-                    2,
-                ),
-            }
-        ),
-        hide_index=True,
-    )
 
 # ============================================================
 # PAGE LAYOUT
