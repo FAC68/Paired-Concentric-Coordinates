@@ -8,11 +8,11 @@ The application allows users to visualize multidimensional data, filter records,
 
 Before setting up the application, make sure you have:
 
-Python installed.
+- Python installed.
 
-pip, Python's package installer.
+- pip, Python's package installer.
 
-An internet connection for downloading the Seeds and Glass datasets.
+- An internet connection for downloading the Seeds and Glass datasets.
 
 The application uses the following Python libraries:
 
@@ -125,29 +125,29 @@ An internet connection is required when loading the Seeds and Glass datasets.
 
 Once the application is running, you can:
 
-Compare CoC and PCoC visualizations side by side.
+- Compare CoC and PCoC visualizations side by side.
 
-Display CoC or PCoC individually.
+- Display CoC or PCoC individually.
 
-Display the third visualization level, which reduces each record to one point.
+- Display the third visualization level, which reduces each record to one point.
 
-Filter records by class and attribute ranges.
+- Filter records by class and attribute ranges.
 
-Rotate the entire coordinate visualization.
+- Rotate the entire coordinate visualization.
 
-Adjust the angular span and reverse the angular direction.
+- Adjust the angular span and reverse the angular direction.
 
-Rotate individual attribute circles.
+- Rotate individual attribute circles.
 
-Automatically align a selected record into a straight line.
+- Automatically align a selected record into a straight line.
 
-Customize class colors and the highlighted record color.
+- Customize class colors and the highlighted record color.
 
-Click visualization lines or points to select individual records.
+- Click visualization lines or points to select individual records.
 
-View the original values of a selected record.
+- View the original values of a selected record.
 
-Compare the number of points and connecting segments used by CoC and PCoC.
+- Compare the number of points and connecting segments used by CoC and PCoC.
 
 Note: The third visualization level is not lossless. Pairing the PCoC points again reduces each record to one point, which means different records may overlap.
    
