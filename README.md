@@ -16,15 +16,15 @@ An internet connection for downloading the Seeds and Glass datasets.
 
 The application uses the following Python libraries:
 
-Streamlit
+- Streamlit
 
-Pandas
+- Pandas
 
-NumPy
+- NumPy
 
-Matplotlib
+- Matplotlib
 
-Pillow
+- Pillow
 
 **2. Project Structure**
 
@@ -59,25 +59,25 @@ Create the environment:
 
 Windows:
 
-python -m venv venv
+`python -m venv venv`
 
 macOS / Linux:
 
-python3 -m venv venv
+`python3 -m venv venv`
 
 Activate the environment:
 
 Windows (Command Prompt):
 
-venv\Scripts\activate
+`venv\Scripts\activate`
 
 Windows (PowerShell):
 
-.\venv\Scripts\Activate.ps1
+`.\venv\Scripts\Activate.ps1`
 
 macOS / Linux:
 
-source venv/bin/activate
+`source venv/bin/activate`
 
 Once activated, your terminal should indicate that the virtual environment is active.
 
@@ -85,7 +85,7 @@ Once activated, your terminal should indicate that the virtual environment is ac
 
 Install the required Python libraries using pip:
 
-pip install streamlit pandas numpy matplotlib pillow
+`pip install streamlit pandas numpy matplotlib pillow`
 
 These packages provide the application's interface, data processing, coordinate visualization, and image handling functionality.
 
@@ -93,7 +93,7 @@ These packages provide the application's interface, data processing, coordinate 
 
 From the main project directory, run:
 
-streamlit run app.py
+`streamlit run app.py`
 
 Streamlit will start a local web server and display a URL in the terminal.
 
