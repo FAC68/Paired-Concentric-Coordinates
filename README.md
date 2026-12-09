@@ -29,16 +29,16 @@ Pillow
 **2. Project Structure**
 
 Make sure all required project files and folders are in the same main directory.
-
+```
 Paired-Concentric-Coordinates/
 │
 ├── app.py
 ├── pcoc_iris.py
 ├── fisher_iris.csv
 │
-├── pcoc_picture/
+└── pcoc_picture/
     └── index.html
-
+```
 The pcoc_iris.py file contains the coordinate calculation and drawing functions imported by the application.
 
 The fisher_iris.csv file contains the local Iris dataset. (The other datasets are downloaded from the internet)
@@ -107,29 +107,11 @@ The Paired Concentric Coordinates Explorer should now be running on your compute
 
 The application currently supports three datasets:
 
-Dataset
-
-Dimensions
-
-Records
-
-Iris
-
-4
-
-150
-
-Seeds
-
-7
-
-210
-
-Glass
-
-9
-
-214
+| Dataset | Dimensions | Records |
+| :--- | :---: | :---: |
+| Iris | 4 | 150 |
+| Seeds | 7 | 210 |
+| Glass | 9 | 214 |
 
 Iris: Loaded from the local fisher_iris.csv file.
 
