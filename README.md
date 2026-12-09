@@ -1,4 +1,4 @@
-##Paired Concentric Coordinates Explorer
+## Paired Concentric Coordinates Explorer
 
 An interactive Streamlit application for exploring and comparing Concentric Coordinates (CoC) and Paired Concentric Coordinates (PCoC) across multiple datasets.
 
