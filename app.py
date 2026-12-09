@@ -2,6 +2,14 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import base64
+import hashlib
+import io
+import os
+from pathlib import Path
+
+import streamlit.components.v1 as components
+from PIL import Image
 
 from pcoc_iris import (
     TAU,
@@ -185,6 +193,21 @@ def linked_range_slider(
 
     return st.session_state[slider_key]
 
+
+# ============================================================
+# CLICKABLE PICTURE (browser component)
+# ============================================================
+# The picture itself is drawn once by matplotlib (without any highlight).
+# The component shows it with an invisible clickable layer on top. Clicking a
+# line selects that record, and the gold highlight is drawn in the browser,
+# so selecting a record never redraws the picture.
+
+pcoc_picture = components.declare_component(
+    "pcoc_picture",
+    path=str(Path(__file__).parent / "pcoc_picture"),
+)
+
+PICTURE_DPI = 100
 
 # ============================================================
 # DATASET LOADERS
@@ -839,7 +862,7 @@ def make_coc_axis(ax):
         points,
         y_filtered,
         class_names,
-        highlight=highlight_arg,
+        highlight=None,
         class_colors=custom_colors,
         highlight_color=highlight_color,
     )
@@ -850,6 +873,8 @@ def make_coc_axis(ax):
         f"{number_of_features - 1} segments • "
         f"{len(set(radii))} circles per case"
     )
+
+    return points
 
 # ============================================================
 # PCOC
@@ -905,7 +930,7 @@ def make_pcoc_axis(ax):
         points,
         y_filtered,
         class_names,
-        highlight=highlight_arg,
+        highlight=None,
         arrows=True,
         class_colors=custom_colors,
         highlight_color=highlight_color,
@@ -919,6 +944,8 @@ def make_pcoc_axis(ax):
         f"{max(number_of_points - 1, 0)} segments • "
         f"{len(set(radii))} circles per case"
     )
+
+    return points
 
 # ============================================================
 # THIRD LEVEL: ONE POINT PER CASE
@@ -954,7 +981,7 @@ def make_single_axis(ax):
         class_names,
         sorted(set(radii)),
         previous=levels[-2] if pairings >= 1 else None,
-        highlight=highlight_arg,
+        highlight=None,
         class_colors=custom_colors,
         highlight_color=highlight_color,
     )
@@ -965,149 +992,228 @@ def make_single_axis(ax):
         f"({pairings} extra pairing step{'s' if pairings != 1 else ''})"
     )
 
+    return (
+        final_points,
+        levels[-2] if pairings >= 1 else None,
+    )
+
 # ============================================================
 # DRAW
 # ============================================================
 
-with left_column:
+def build_picture():
+    """Draw the figure WITHOUT a highlight and measure where every record's
+    line ended up in the image, so the browser can make the lines clickable."""
+    panels = []  # (axis, kind, points (N, m, 2), previous level or None)
+
+    def add_coc(axis):
+        panels.append((axis, "lines", make_coc_axis(axis), None))
+
+    def add_pcoc(axis):
+        panels.append((axis, "lines", make_pcoc_axis(axis), None))
+
+    def add_single(axis):
+        final_points, previous = make_single_axis(axis)
+        panels.append((axis, "points", final_points[:, None, :], previous))
+
+    tight = False
+
     if display_mode == "Side-by-side":
-        fig, axes = plt.subplots(
-            1,
-            2,
-            figsize=(16, 8),
-        )
-
-        make_coc_axis(axes[0])
-        make_pcoc_axis(axes[1])
-
-        handles, labels = (
-            axes[1]
-            .get_legend_handles_labels()
-        )
-
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                loc="lower center",
-                ncol=min(
-                    len(class_names),
-                    4,
-                ),
-                frameon=False,
-            )
-
-        fig.tight_layout(
-            rect=(0, 0.06, 1, 1)
-        )
+        fig, axes = plt.subplots(1, 2, figsize=(16, 8))
+        add_coc(axes[0])
+        add_pcoc(axes[1])
+        legend_axis = axes[1]
+        tight = True
 
     elif display_mode == "CoC only":
-        fig, ax = plt.subplots(
-            figsize=(10, 10)
-        )
-
-        make_coc_axis(ax)
-
-        handles, labels = (
-            ax.get_legend_handles_labels()
-        )
-
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                loc="lower center",
-                ncol=min(
-                    len(class_names),
-                    4,
-                ),
-                frameon=False,
-            )
+        fig, ax = plt.subplots(figsize=(10, 10))
+        add_coc(ax)
+        legend_axis = ax
 
     elif display_mode == "Single point (3rd level)":
-        fig, ax = plt.subplots(
-            figsize=(10, 10)
-        )
-
-        make_single_axis(ax)
-
-        handles, labels = (
-            ax.get_legend_handles_labels()
-        )
-
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                loc="lower center",
-                ncol=min(
-                    len(class_names),
-                    4,
-                ),
-                frameon=False,
-            )
+        fig, ax = plt.subplots(figsize=(10, 10))
+        add_single(ax)
+        legend_axis = ax
 
     elif display_mode == "All three levels":
-        fig, axes = plt.subplots(
-            1,
-            3,
-            figsize=(24, 8.5),
-        )
-
-        make_coc_axis(axes[0])
-        make_pcoc_axis(axes[1])
-        make_single_axis(axes[2])
-
-        handles, labels = (
-            axes[2]
-            .get_legend_handles_labels()
-        )
-
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                loc="lower center",
-                ncol=min(
-                    len(class_names),
-                    4,
-                ),
-                frameon=False,
-            )
-
-        fig.tight_layout(
-            rect=(0, 0.06, 1, 1)
-        )
+        fig, axes = plt.subplots(1, 3, figsize=(24, 8.5))
+        add_coc(axes[0])
+        add_pcoc(axes[1])
+        add_single(axes[2])
+        legend_axis = axes[2]
+        tight = True
 
     else:
-        fig, ax = plt.subplots(
-            figsize=(10, 10)
+        fig, ax = plt.subplots(figsize=(10, 10))
+        add_pcoc(ax)
+        legend_axis = ax
+
+    handles, labels = legend_axis.get_legend_handles_labels()
+
+    if handles:
+        fig.legend(
+            handles,
+            labels,
+            loc="lower center",
+            ncol=min(len(class_names), 4),
+            frameon=False,
         )
 
-        make_pcoc_axis(ax)
+    if tight:
+        fig.tight_layout(rect=(0, 0.06, 1, 1))
 
-        handles, labels = (
-            ax.get_legend_handles_labels()
-        )
+    # Fix the resolution, draw once, then convert every point from data
+    # coordinates to pixel coordinates of the saved image.
+    fig.set_dpi(PICTURE_DPI)
+    fig.canvas.draw()
 
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                loc="lower center",
-                ncol=min(
-                    len(class_names),
-                    4,
-                ),
-                frameon=False,
-            )
+    # Save with a tight crop (so titles and the legend are never cut off) and
+    # remember where that crop starts, to convert points to image pixels.
+    pad_inches = 0.1
 
-    st.pyplot(
-        fig,
-        width="stretch",
+    crop = fig.get_tightbbox(
+        fig.canvas.get_renderer()
+    ).padded(pad_inches)
+
+    buffer = io.BytesIO()
+    fig.savefig(
+        buffer,
+        format="png",
+        dpi=PICTURE_DPI,
+        bbox_inches="tight",
+        pad_inches=pad_inches,
     )
 
+    image = Image.open(buffer).convert("RGB")
+    width_px, height_px = image.size
+
+    # 256 colors look the same here and make the file about 3x smaller.
+    small = io.BytesIO()
+    image.quantize(
+        colors=256,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    ).save(small, format="PNG", optimize=True)
+
+    def to_pixels(axis, points):
+        flat = points.reshape(-1, 2)
+        display = axis.transData.transform(flat)
+        display[:, 0] -= crop.x0 * PICTURE_DPI
+        display[:, 1] = height_px - (display[:, 1] - crop.y0 * PICTURE_DPI)
+        return display.reshape(points.shape)
+
+    pixel_paths = [
+        to_pixels(axis, points)
+        for axis, kind, points, previous in panels
+    ]
+
+    pixel_previous = [
+        None if previous is None else to_pixels(axis, previous)
+        for axis, kind, points, previous in panels
+    ]
+
     plt.close(fig)
+
+    record_ids = filtered_df["id"].astype(int).tolist()
+    record_labels = filtered_df[class_col].astype(str).tolist()
+
+    records = [
+        {
+            "id": record_ids[i],
+            "label": record_labels[i],
+            "paths": [
+                np.round(paths[i].ravel(), 1).tolist()
+                for paths in pixel_paths
+            ],
+            "prev": [
+                None
+                if previous is None
+                else np.round(previous[i].ravel(), 1).tolist()
+                for previous in pixel_previous
+            ],
+        }
+        for i in range(len(record_ids))
+    ]
+
+    return {
+        "image": "data:image/png;base64,"
+        + base64.b64encode(small.getvalue()).decode("ascii"),
+        "width": width_px,
+        "height": int(height_px),
+        "panels": [
+            {"kind": kind}
+            for axis, kind, points, previous in panels
+        ],
+        "records": records,
+    }
+
+
+def picture_signature():
+    """Everything that changes how the picture looks. The selected record, the
+    highlight and its color are NOT included: they never redraw the picture."""
+    digest = hashlib.sha1()
+
+    for part in (
+        dataset_name,
+        display_mode,
+        collocate,
+        float(span),
+        float(start_angle),
+        circles_rotated_individually,
+        tuple(custom_colors),
+        tuple(class_names),
+    ):
+        digest.update(repr(part).encode())
+
+    digest.update(filtered_positions.tobytes())
+    digest.update(
+        np.asarray(attribute_starts, dtype=float).tobytes()
+    )
+
+    return digest.hexdigest()
+
+
+def select_from_picture():
+    """A line was clicked in the picture: make it the selected record."""
+    value = st.session_state.get("picture")
+
+    if value and "id" in value:
+        st.session_state["highlight_row_id"] = int(value["id"])
+
+
+with left_column:
+    signature = picture_signature()
+
+    cached = st.session_state.get("picture_cache")
+
+    if cached is not None and cached[0] == signature:
+        picture = cached[1]
+    else:
+        picture = build_picture()
+        st.session_state["picture_cache"] = (signature, picture)
+
+        if os.environ.get("PCOC_DEBUG"):
+            print("PICTURE REDRAWN", flush=True)
+
+    pcoc_picture(
+        image=picture["image"],
+        width=picture["width"],
+        height=picture["height"],
+        dpi=PICTURE_DPI,
+        panels=picture["panels"],
+        records=picture["records"],
+        signature=signature,
+        selected_id=int(selected_id),
+        highlight=bool(enable_highlight),
+        highlight_color=highlight_color,
+        key="picture",
+        default=None,
+        on_change=select_from_picture,
+    )
+
+    st.caption(
+        "Click any line (or point) in the picture to select that record."
+    )
 
     if display_mode in (
         "Single point (3rd level)",
