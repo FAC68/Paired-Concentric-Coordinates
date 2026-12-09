@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  #wrap { position: relative; width: 100%; line-height: 0; }
+  #pic  { display: block; width: 100%; height: auto; }
+  #ov   { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .hit  { fill: none; stroke: rgba(0,0,0,0); stroke-width: 12px;
+          vector-effect: non-scaling-stroke; stroke-linecap: round;
+          stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
+  .hit:hover { stroke: rgba(0,0,0,0.30); }
+  .hitpt { fill: rgba(0,0,0,0); stroke: none; pointer-events: all; cursor: pointer; }
+  .hitpt:hover { fill: rgba(0,0,0,0.25); }
+  #hl, #hl * { pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <img id="pic" alt="PCoC picture">
+  <svg id="ov" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+    <g id="hits"></g>
+    <g id="hl"></g>
+  </svg>
+</div>
+
+<script>
+// ---- minimal Streamlit component protocol (no build step needed)
+function send(type, data) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+}
+
+var NS = "http://www.w3.org/2000/svg";
+var wrap = document.getElementById("wrap");
+var pic = document.getElementById("pic");
+var ov = document.getElementById("ov");
+var hits = document.getElementById("hits");
+var hl = document.getElementById("hl");
+
+var A = null;            // latest args
+var signature = null;    // identifies the picture that is currently built
+var selected = null;     // selected record id (changes instantly on click)
+var clicks = 0;
+var pointHits = [];      // circles whose radius follows the zoom
+window.__rebuilds = 0;   // how many times the picture itself was (re)built
+
+function el(name, attrs, parent) {
+  var e = document.createElementNS(NS, name);
+  for (var k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function pts(flat) {
+  var out = [];
+  for (var i = 0; i < flat.length; i += 2) out.push(flat[i] + "," + flat[i + 1]);
+  return out.join(" ");
+}
+
+function scale() { return wrap.clientWidth / A.width; }
+
+function setHeight() {
+  send("streamlit:setFrameHeight", { height: Math.ceil(wrap.getBoundingClientRect().height) + 2 });
+  var r = 9 / (scale() || 1);
+  pointHits.forEach(function (c) { c.setAttribute("r", r); });
+}
+
+function choose(id) {
+  selected = id;
+  drawHighlight();                                   // instant, only the one record
+  clicks += 1;
+  send("streamlit:setComponentValue", { value: { id: id, n: clicks }, dataType: "json" });
+}
+
+// ---- the picture and the invisible clickable layer: built only when the picture changes
+function rebuild() {
+  window.__rebuilds += 1;
+  signature = A.signature;
+  pic.onload = setHeight;
+  pic.src = A.image;
+  ov.setAttribute("viewBox", "0 0 " + A.width + " " + A.height);
+  while (hits.firstChild) hits.removeChild(hits.firstChild);
+  pointHits = [];
+  A.records.forEach(function (rec) {
+    rec.paths.forEach(function (path, p) {
+      var kind = A.panels[p].kind;
+      var node;
+      if (kind === "points") {
+        node = el("circle", { "class": "hitpt", cx: path[0], cy: path[1], r: 9 }, hits);
+        pointHits.push(node);
+      } else {
+        node = el("polyline", { "class": "hit", points: pts(path) }, hits);
+      }
+      node.setAttribute("data-id", rec.id);
+      var t = document.createElementNS(NS, "title");
+      t.textContent = "Record " + rec.id + " \u00b7 " + rec.label;
+      node.appendChild(t);
+      node.addEventListener("click", function () { choose(rec.id); });
+    });
+  });
+  setHeight();
+}
+
+// ---- the highlight: just a few shapes for the one selected record
+function drawHighlight() {
+  while (hl.firstChild) hl.removeChild(hl.firstChild);
+  if (!A.highlight || selected === null) return;
+  var rec = null;
+  for (var i = 0; i < A.records.length; i++) if (A.records[i].id === selected) { rec = A.records[i]; break; }
+  if (!rec) return;
+  var k = A.dpi / 72, col = A.highlight_color;
+  rec.paths.forEach(function (path, p) {
+    if (A.panels[p].kind === "points") {
+      var prev = rec.prev[p];
+      if (prev) {                                    // the two points from the level before
+        el("polyline", { points: pts(prev), fill: "none", stroke: col, "stroke-width": 3 * k,
+                         "stroke-linecap": "round", "stroke-linejoin": "round", opacity: 0.9 }, hl);
+        for (var j = 0; j < prev.length; j += 2)
+          el("circle", { cx: prev[j], cy: prev[j + 1], r: 3.9 * k, fill: "white",
+                         stroke: "black", "stroke-width": 1.2 * k }, hl);
+      }
+      el("circle", { cx: path[0], cy: path[1], r: 5.7 * k, fill: col, stroke: "red",
+                     "stroke-width": 2 * k }, hl);
+    } else {
+      el("polyline", { points: pts(path), fill: "none", stroke: col, "stroke-width": 6 * k,
+                       "stroke-linecap": "round", "stroke-linejoin": "round", opacity: 0.95 }, hl);
+      for (var j = 0; j < path.length; j += 2)
+        el("circle", { cx: path[j], cy: path[j + 1], r: 3 * k, fill: col }, hl);
+    }
+  });
+}
+
+function onRender(args) {
+  A = args;
+  if (A.signature !== signature) rebuild();          // new picture
+  selected = A.selected_id;                          // Python's selection (e.g. from the sidebar)
+  drawHighlight();                                   // otherwise only the highlight changes
+}
+
+window.addEventListener("message", function (event) {
+  if (event.data && event.data.type === "streamlit:render") onRender(event.data.args);
+});
+window.addEventListener("resize", function () { if (A) setHeight(); });
+if (window.ResizeObserver) new ResizeObserver(function () { if (A) setHeight(); }).observe(wrap);
+
+send("streamlit:componentReady", { apiVersion: 1 });
+send("streamlit:setFrameHeight", { height: 400 });
+</script>
+</body>
+</html>
