@@ -1,10 +1,10 @@
-Paired Concentric Coordinates Explorer
+**Paired Concentric Coordinates Explorer**
 
 An interactive Streamlit application for exploring and comparing Concentric Coordinates (CoC) and Paired Concentric Coordinates (PCoC) across multiple datasets.
 
 The application allows users to visualize multidimensional data, filter records, adjust coordinate rotations, select individual records, and compare the visual complexity of CoC and PCoC.
 
-1. Requirements
+**1. Requirements**
 
 Before setting up the application, make sure you have:
 
@@ -26,8 +26,8 @@ Matplotlib
 
 Pillow
 
-2. Project Structure
-3. 
+**2. Project Structure**
+
 Make sure all required project files and folders are in the same main directory.
 
 Paired-Concentric-Coordinates/
@@ -45,13 +45,13 @@ The fisher_iris.csv file contains the local Iris dataset. (The other datasets ar
 
 The pcoc_picture folder contains the custom Streamlit component used to make visualization lines and points clickable. All three are required for the application to work correctly.
 
-3. Download the Project
+**3. Download the Project**
    
 Download the project files and extract them into a folder on your computer.
 
-In terminal navigate to the project folder
+In a terminal navigate to the project folder
 
-4. Create a Virtual Environment
+**4. Create a Virtual Environment**
 
 It is recommended to use a virtual environment so the application's dependencies do not interfere with other Python projects.
 
@@ -81,7 +81,7 @@ source venv/bin/activate
 
 Once activated, your terminal should indicate that the virtual environment is active.
 
-5. Install Dependencies
+**5. Install Dependencies**
 
 Install the required Python libraries using pip:
 
@@ -89,7 +89,7 @@ pip install streamlit pandas numpy matplotlib pillow
 
 These packages provide the application's interface, data processing, coordinate visualization, and image handling functionality.
 
-6. Run the Application
+**6. Run the Application**
 
 From the main project directory, run:
 
@@ -103,7 +103,7 @@ http://localhost:8501
 
 The Paired Concentric Coordinates Explorer should now be running on your computer.
 
-7. Available Datasets
+**7. Available Datasets**
 
 The application currently supports three datasets:
 
@@ -139,7 +139,7 @@ Glass: Downloaded from the UCI Machine Learning Repository.
 
 An internet connection is required when loading the Seeds and Glass datasets.
 
-8. Application Features
+**8. Application Features**
 
 Once the application is running, you can:
 
