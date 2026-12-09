@@ -39,6 +39,8 @@ Paired-Concentric-Coordinates/
 └── pcoc_picture/
     └── index.html
 ```
+Note: These are the minimum files needed 
+
 The pcoc_iris.py file contains the coordinate calculation and drawing functions imported by the application.
 
 The fisher_iris.csv file contains the local Iris dataset. (The other datasets are downloaded from the internet)
@@ -86,6 +88,10 @@ Once activated, your terminal should indicate that the virtual environment is ac
 Install the required Python libraries using pip:
 
 `pip install streamlit pandas numpy matplotlib pillow`
+
+If you have the requirements.txt in the main project folder, you can instead run:
+
+`pip install -r requirements.txt`
 
 These packages provide the application's interface, data processing, coordinate visualization, and image handling functionality.
 
